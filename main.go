@@ -69,7 +69,9 @@ func main() {
 
 	suffixes := flag.Args()
 	if len(suffixes) == 0 {
-		log.Fatalf("Usage: %s [flags] <suffix>...", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <suffix>...\n\n", os.Args[0])
+		flag.PrintDefaults()
+		os.Exit(1)
 	}
 	if numWorkers < 1 {
 		log.Fatal("Number of workers must be at least 1")

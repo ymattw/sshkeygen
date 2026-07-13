@@ -8,8 +8,8 @@ desired suffixes.
 ```
 % make
 
+## Optionally: enter a passphrase to protect the private key
 % read -s PASSPHRASE; export PASSPHRASE
-(enter a passphrase to protect the private key, optional)
 
 % ./sshkeygen [-i] [-n numWorkers] <suffix>...
 ```
@@ -23,10 +23,10 @@ Options:
 
 ```
 # Take multiple suffixes, fully utilize 2 cores, you will see 200% CPU usage
-./sshkeygen -n 2 /matt /Matt
+./sshkeygen -n 2 /matt /Matt +matt +Matt
 
 # Fully utilize all cores, ignore case when comparing the suffixes
-./sshkeygen -n $(nproc) -i /matt ymattw
+./sshkeygen -n $(nproc) -i /matt +matt ymattw
 ```
 
 To stop the program, press `Ctrl+C`.
