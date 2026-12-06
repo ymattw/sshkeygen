@@ -1,7 +1,7 @@
 # sshkeygen
 
-Brute-force searching ED25519 SSH key pairs that have public key containing
-desired suffixes.
+Brute-force searching `ecdsa-sha2-nistp384` SSH key pairs whose public key
+contains desired suffixes.
 
 ## Usage
 
@@ -19,17 +19,23 @@ Options:
 - `-i`: Ignore case when comparing the suffix
 - `-n numWorkers`: Number of workers to utilize (default 1)
 
+Note: `ecdsa-sha2-nistp384` public keys always end with `==` padding, and the
+last base64 character before `==` is always one of `A`, `Q`, `g`, or `w`.
+Suffixes may omit the trailing `==`.
+
 ## Example usage
 
 ```
 # Take multiple suffixes, fully utilize 2 cores, you will see 200% CPU usage
-./sshkeygen -n 2 /matt /Matt +matt +Matt
+./sshkeygen -n 2 /maw /Maw +maw +Maw
 
 # Fully utilize all cores, ignore case when comparing the suffixes
-./sshkeygen -n $(nproc) -i /matt +matt ymattw
+./sshkeygen -n $(nproc) -i /maw +maw ymattw
 ```
 
-To stop the program, press `Ctrl+C`.
+Once a match is found for a suffix, the program stops searching for that suffix
+and exits automatically once all suffixes have been found. To stop early, press
+`Ctrl+C`.
 
 ### Performance
 

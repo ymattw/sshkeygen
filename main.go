@@ -1,7 +1,8 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/pem"
@@ -27,6 +28,11 @@ var (
 // Per-worker random source
 type worker struct {
 	rng io.Reader
+}
+
+type target struct {
+	suffix string
+	found  atomic.Bool
 }
 
 func newWorker() (*worker, error) {
@@ -64,17 +70,34 @@ func (r *chacha20Reader) Read(p []byte) (int, error) {
 func main() {
 	flag.BoolVar(&ignoreCase, "i", false, "Ignore case when comparing the suffix")
 	flag.IntVar(&numWorkers, "n", 1, "Number of workers to utilize")
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <suffix>...\n\n", os.Args[0])
+		flag.PrintDefaults()
+		fmt.Fprint(os.Stderr, "\nNote: ecdsa-sha2-nistp384 public keys end with \"==\", and the last base64\n"+
+			"character before \"==\" must be A, Q, g, or w (case-insensitive with -i).\n"+
+			"Trailing \"==\" may be omitted from suffixes.\n")
+	}
 	flag.Parse()
 	log.SetFlags(0)
 
 	suffixes := flag.Args()
 	if len(suffixes) == 0 {
-		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <suffix>...\n\n", os.Args[0])
-		flag.PrintDefaults()
+		flag.Usage()
 		os.Exit(1)
 	}
 	if numWorkers < 1 {
 		log.Fatal("Number of workers must be at least 1")
+	}
+
+	targets := make([]target, len(suffixes))
+	for i, suffix := range suffixes {
+		if !isValidSuffix(suffix) {
+			log.Fatalf("Invalid suffix %q: can never match an ecdsa-sha2-nistp384 key (last base64 char before \"==\" must be A, Q, g, or w)", suffix)
+		}
+		if ignoreCase {
+			suffix = strings.ToLower(suffix)
+		}
+		targets[i].suffix = suffix
 	}
 
 	passphrase := []byte(os.Getenv("PASSPHRASE"))
@@ -83,11 +106,13 @@ func main() {
 		map[bool]string{true: "be", false: "NOT be"}[len(passphrase) > 0])
 
 	var (
-		counter int64
-		found   int64
-		wg      sync.WaitGroup
-		start   = time.Now()
+		counter   int64
+		found     int64
+		remaining atomic.Int64
+		wg        sync.WaitGroup
+		start     = time.Now()
 	)
+	remaining.Store(int64(len(targets)))
 
 	for i := 0; i < numWorkers; i++ {
 		wg.Add(1)
@@ -100,33 +125,52 @@ func main() {
 				return
 			}
 
-			for {
-				pub, priv, err := ed25519.GenerateKey(w.rng)
+			for remaining.Load() > 0 {
+				priv, err := ecdsa.GenerateKey(elliptic.P384(), w.rng)
 				if err != nil {
 					log.Printf("Error generating keys: %v", err)
 					continue
 				}
 				atomic.AddInt64(&counter, 1)
 
-				pubKey := publicKeyString(pub)
-				if !hasSuffix(pubKey, suffixes) {
+				pubKey := publicKeyString(&priv.PublicKey)
+				matched := matchTargets(pubKey, targets)
+				if len(matched) == 0 {
 					continue
 				}
 
-				atomic.AddInt64(&found, 1)
+				var claimed []*target
+				for _, t := range matched {
+					if t.found.CompareAndSwap(false, true) {
+						claimed = append(claimed, t)
+					}
+				}
+				if len(claimed) == 0 {
+					continue
+				}
+
 				privKey := privateKeyPEM(priv, passphrase)
 
 				keyFile := fmt.Sprintf("%d.key", time.Now().UnixNano())
 				pubFile := keyFile + ".pub"
 
 				if err := os.WriteFile(keyFile, privKey, 0600); err != nil {
+					for _, t := range claimed {
+						t.found.Store(false)
+					}
 					log.Printf("Failed to write private key: %v", err)
 					continue
 				}
 				if err := os.WriteFile(pubFile, []byte(pubKey+"\n"), 0644); err != nil {
+					for _, t := range claimed {
+						t.found.Store(false)
+					}
 					log.Printf("Failed to write public key: %v", err)
 					continue
 				}
+
+				atomic.AddInt64(&found, 1)
+				remaining.Add(-int64(len(claimed)))
 				// Clear the current line and move cursor back to the start
 				log.Printf("\r\x1b[KFound %s -> %s*", pubKey, keyFile)
 			}
@@ -140,22 +184,23 @@ func main() {
 
 		for range ticker.C {
 			elapsed := time.Since(start)
+			count := atomic.LoadInt64(&counter)
 			hits := atomic.LoadInt64(&found)
 			// Clear the current line and move cursor back to the start
 			fmt.Printf("\r\x1b[KSearched %.1fM key pairs in %s (%.fK pairs/sec), hit %d",
-				float64(counter)/1_000_000, elapsed.Round(time.Second), float64(counter)/1000/elapsed.Seconds(), hits)
+				float64(count)/1_000_000, elapsed.Round(time.Second), float64(count)/1000/elapsed.Seconds(), hits)
 		}
 	}()
 
 	wg.Wait()
 }
 
-func publicKeyString(pub ed25519.PublicKey) string {
+func publicKeyString(pub *ecdsa.PublicKey) string {
 	sshPubKey, _ := ssh.NewPublicKey(pub)
 	return fmt.Sprintf("%s %s", sshPubKey.Type(), base64.StdEncoding.EncodeToString(sshPubKey.Marshal()))
 }
 
-func privateKeyPEM(priv ed25519.PrivateKey, passphrase []byte) []byte {
+func privateKeyPEM(priv *ecdsa.PrivateKey, passphrase []byte) []byte {
 	var block *pem.Block
 	if len(passphrase) > 0 {
 		block, _ = ssh.MarshalPrivateKeyWithPassphrase(priv, "" /*comment*/, passphrase)
@@ -165,17 +210,35 @@ func privateKeyPEM(priv ed25519.PrivateKey, passphrase []byte) []byte {
 	return pem.EncodeToMemory(block)
 }
 
-func hasSuffix(s string, suffixes []string) bool {
+func isValidSuffix(suffix string) bool {
+	if suffix == "" || suffix == "=" || suffix == "==" {
+		return true
+	}
+	if strings.HasSuffix(suffix, "==") {
+		suffix = strings.TrimSuffix(suffix, "==")
+	} else if strings.HasSuffix(suffix, "=") {
+		return false
+	}
+	last := suffix[len(suffix)-1]
+	if ignoreCase {
+		return strings.ContainsRune("AaQqGgWw", rune(last))
+	}
+	return strings.ContainsRune("AQgw", rune(last))
+}
+
+func matchTargets(s string, targets []target) []*target {
 	if ignoreCase {
 		s = strings.ToLower(s)
 	}
-	for _, suffix := range suffixes {
-		if ignoreCase {
-			suffix = strings.ToLower(suffix)
+	trimmed := strings.TrimSuffix(s, "==")
+	var matched []*target
+	for i := range targets {
+		if targets[i].found.Load() {
+			continue
 		}
-		if strings.HasSuffix(s, suffix) {
-			return true
+		if strings.HasSuffix(s, targets[i].suffix) || strings.HasSuffix(trimmed, targets[i].suffix) {
+			matched = append(matched, &targets[i])
 		}
 	}
-	return false
+	return matched
 }
