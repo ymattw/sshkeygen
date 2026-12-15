@@ -33,6 +33,22 @@ Once a match is found for a suffix, the program stops searching for that suffix
 and exits automatically once all suffixes have been found. To stop early, press
 `Ctrl+C`.
 
+### Limiting CPU usage
+
+On Linux, use `systemd-run` (cgroups v2) to cap CPU usage (e.g., `50%` for half
+a core, `200%` for 2 cores):
+
+```
+systemd-run --user --scope -p CPUQuota=50% ./sshkeygen -n 2 /maw
+```
+
+On macOS, use `taskpolicy -b` to run in background QoS (scheduled on efficiency
+cores on Apple Silicon to reduce system impact and heat):
+
+```
+taskpolicy -b ./sshkeygen -n 2 /maw
+```
+
 ### Performance
 
 On an Apple M1 Pro machine, running with 4 workers can search ~207K key pairs

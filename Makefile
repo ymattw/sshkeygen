@@ -1,5 +1,5 @@
 build:
-	go build -o sshkeygen main.go
+	go build -trimpath -ldflags="-s -w" -o sshkeygen main.go
 
 mod:
 	go mod tidy
