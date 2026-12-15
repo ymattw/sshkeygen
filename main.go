@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,13 +12,16 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/chacha20"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/term"
 )
 
 var (
@@ -100,7 +104,10 @@ func main() {
 		targets[i].suffix = suffix
 	}
 
-	passphrase := []byte(os.Getenv("PASSPHRASE"))
+	passphrase, err := readPassphrase()
+	if err != nil {
+		log.Fatalf("Failed to read passphrase: %v", err)
+	}
 	log.Printf("Searching with %d worker(s), case %ssensitive, private key will %s passphrase protected",
 		numWorkers, map[bool]string{true: "in", false: ""}[ignoreCase],
 		map[bool]string{true: "be", false: "NOT be"}[len(passphrase) > 0])
@@ -241,4 +248,41 @@ func matchTargets(s string, targets []target) []*target {
 		}
 	}
 	return matched
+}
+
+func readPassphrase() ([]byte, error) {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer tty.Close()
+
+	fd := int(tty.Fd())
+	if state, err := term.GetState(fd); err == nil {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		defer func() { signal.Stop(sigCh); close(sigCh) }()
+		go func() {
+			if _, ok := <-sigCh; ok {
+				term.Restore(fd, state)
+				fmt.Fprintln(tty)
+				os.Exit(1)
+			}
+		}()
+	}
+
+	prompts := [2]string{"Enter passphrase: ", "Confirm passphrase: "}
+	var pass [2][]byte
+	for i, prompt := range prompts {
+		fmt.Fprint(tty, prompt)
+		pass[i], err = term.ReadPassword(fd)
+		fmt.Fprintln(tty)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !bytes.Equal(pass[0], pass[1]) {
+		return nil, fmt.Errorf("passphrases do not match")
+	}
+	return pass[0], nil
 }

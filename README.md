@@ -7,10 +7,6 @@ contains desired suffixes.
 
 ```
 % make
-
-## Optionally: enter a passphrase to protect the private key
-% read -s PASSPHRASE; export PASSPHRASE
-
 % ./sshkeygen [-i] [-n numWorkers] <suffix>...
 ```
 
