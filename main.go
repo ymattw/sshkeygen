@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,12 +11,10 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/chacha20"
@@ -275,32 +272,22 @@ func readPassphrase() ([]byte, error) {
 	}
 	defer tty.Close()
 
-	fd := int(tty.Fd())
-	if state, err := term.GetState(fd); err == nil {
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-		defer func() { signal.Stop(sigCh); close(sigCh) }()
-		go func() {
-			if _, ok := <-sigCh; ok {
-				term.Restore(fd, state)
-				fmt.Fprintln(tty)
-				os.Exit(1)
-			}
-		}()
+	state, err := term.MakeRaw(int(tty.Fd()))
+	if err != nil {
+		return nil, err
 	}
+	defer term.Restore(int(tty.Fd()), state)
 
-	prompts := [2]string{"Enter passphrase: ", "Confirm passphrase: "}
-	var pass [2][]byte
-	for i, prompt := range prompts {
-		fmt.Fprint(tty, prompt)
-		pass[i], err = term.ReadPassword(fd)
-		fmt.Fprintln(tty)
-		if err != nil {
+	t := term.NewTerminal(tty, "")
+	var pass [2]string
+	for i, prompt := range [2]string{"Enter passphrase: ", "Confirm passphrase: "} {
+		if pass[i], err = t.ReadPassword(prompt); err != nil && err != term.ErrPasteIndicator {
+			fmt.Fprint(tty, "\r\n")
 			return nil, err
 		}
 	}
-	if !bytes.Equal(pass[0], pass[1]) {
+	if pass[0] != pass[1] {
 		return nil, fmt.Errorf("passphrases do not match")
 	}
-	return pass[0], nil
+	return []byte(pass[0]), nil
 }
