@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,14 +73,14 @@ func (r *chacha20Reader) Read(p []byte) (int, error) {
 }
 
 func main() {
-	flag.BoolVar(&ignoreCase, "i", false, "Ignore case when comparing the suffix")
-	flag.IntVar(&numWorkers, "n", 1, "Number of workers to utilize")
+	flag.BoolVar(&ignoreCase, "i", false, "Ignore case (search all valid case combinations of each suffix)")
+	flag.IntVar(&numWorkers, "n", 1, "Use `N` workers")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <suffix>...\n\n", os.Args[0])
 		flag.PrintDefaults()
-		fmt.Fprint(os.Stderr, "\nNote: ecdsa-sha2-nistp384 public keys end with \"==\", and the last base64\n"+
-			"character before \"==\" must be A, Q, g, or w (case-insensitive with -i).\n"+
-			"Trailing \"==\" may be omitted from suffixes.\n")
+		fmt.Fprint(os.Stderr, "\nNote: ECDSA P384 (ecdsa-sha2-nistp384) public keys end with \"==\", and the last\n"+
+			"base64 character before \"==\" must be A, Q, g, or w (case-insensitive with -i).\n"+
+			"Do not include trailing \"=\" in suffixes.\n")
 	}
 	flag.Parse()
 	log.SetFlags(0)
@@ -93,23 +94,27 @@ func main() {
 		log.Fatal("Number of workers must be at least 1")
 	}
 
-	targets := make([]target, len(suffixes))
-	for i, suffix := range suffixes {
-		if !isValidSuffix(suffix) {
-			log.Fatalf("Invalid suffix %q: can never match an ecdsa-sha2-nistp384 key (last base64 char before \"==\" must be A, Q, g, or w)", suffix)
+	var expanded []string
+	for _, suffix := range suffixes {
+		s, ok := expandSuffix(suffix, ignoreCase)
+		if !ok {
+			log.Fatalf("Invalid suffix %q: must be non-empty, without trailing \"=\", ending with A, Q, g, or w", suffix)
 		}
-		if ignoreCase {
-			suffix = strings.ToLower(suffix)
-		}
-		targets[i].suffix = suffix
+		expanded = append(expanded, s...)
+	}
+	slices.Sort(expanded)
+	expanded = slices.Compact(expanded)
+	targets := make([]target, len(expanded))
+	for i, s := range expanded {
+		targets[i].suffix = s
 	}
 
 	passphrase, err := readPassphrase()
 	if err != nil {
 		log.Fatalf("Failed to read passphrase: %v", err)
 	}
-	log.Printf("Searching with %d worker(s), case %ssensitive, private key will %s passphrase protected",
-		numWorkers, map[bool]string{true: "in", false: ""}[ignoreCase],
+	log.Printf("Searching %d target(s) with %d worker(s), case %ssensitive, private key will %s passphrase protected",
+		len(targets), numWorkers, map[bool]string{true: "in", false: ""}[ignoreCase],
 		map[bool]string{true: "be", false: "NOT be"}[len(passphrase) > 0])
 
 	var (
@@ -217,33 +222,46 @@ func privateKeyPEM(priv *ecdsa.PrivateKey, passphrase []byte) []byte {
 	return pem.EncodeToMemory(block)
 }
 
-func isValidSuffix(suffix string) bool {
-	if suffix == "" || suffix == "=" || suffix == "==" {
-		return true
-	}
-	if strings.HasSuffix(suffix, "==") {
-		suffix = strings.TrimSuffix(suffix, "==")
-	} else if strings.HasSuffix(suffix, "=") {
-		return false
+func expandSuffix(suffix string, ignoreCase bool) ([]string, bool) {
+	if suffix == "" || strings.HasSuffix(suffix, "=") {
+		return nil, false
 	}
 	last := suffix[len(suffix)-1]
-	if ignoreCase {
-		return strings.ContainsRune("AaQqGgWw", rune(last))
+	validLast := map[byte]byte{
+		'A': 'A', 'a': 'A', 'Q': 'Q', 'q': 'Q',
+		'g': 'g', 'G': 'g', 'w': 'w', 'W': 'w',
+	}[last]
+	if validLast == 0 || (!ignoreCase && validLast != last) {
+		return nil, false
 	}
-	return strings.ContainsRune("AQgw", rune(last))
+	if !ignoreCase {
+		return []string{suffix}, true
+	}
+
+	out := []string{""}
+	for i, c := range []byte(suffix) {
+		choices := []string{string(c)}
+		if i == len(suffix)-1 {
+			choices = []string{string(validLast)}
+		} else if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
+			choices = []string{strings.ToLower(string(c)), strings.ToUpper(string(c))}
+		}
+		next := make([]string, 0, len(out)*len(choices))
+		for _, s := range out {
+			for _, ch := range choices {
+				next = append(next, s+ch)
+			}
+		}
+		out = next
+	}
+	return out, true
 }
 
 func matchTargets(s string, targets []target) []*target {
-	if ignoreCase {
-		s = strings.ToLower(s)
-	}
 	trimmed := strings.TrimSuffix(s, "==")
 	var matched []*target
 	for i := range targets {
-		if targets[i].found.Load() {
-			continue
-		}
-		if strings.HasSuffix(s, targets[i].suffix) || strings.HasSuffix(trimmed, targets[i].suffix) {
+		if !targets[i].found.Load() && strings.HasSuffix(trimmed, targets[i].suffix) {
 			matched = append(matched, &targets[i])
 		}
 	}

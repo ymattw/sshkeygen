@@ -1,7 +1,8 @@
 # sshkeygen
 
-Brute-force searching `ecdsa-sha2-nistp384` SSH key pairs whose public key
-contains desired suffixes.
+Brute-force searching ECDSA P384 (`ecdsa-sha2-nistp384`) SSH key pairs whose
+public key ends with desired suffixes. Useful for creating vanity SSH keys
+with a recognizable name or handle embedded in the public key itself.
 
 ## Usage
 
@@ -12,12 +13,13 @@ contains desired suffixes.
 
 Options:
 
-- `-i`: Ignore case when comparing the suffix
+- `-i`: Ignore case; search all valid case combinations of each suffix (e.g.,
+  `-i /matw` is equivalent to `/{m,M}{a,A}{t,T}w`)
 - `-n numWorkers`: Number of workers to utilize (default 1)
 
 Note: `ecdsa-sha2-nistp384` public keys always end with `==` padding, and the
 last base64 character before `==` is always one of `A`, `Q`, `g`, or `w`.
-Suffixes may omit the trailing `==`.
+Do not include trailing `=` in suffixes.
 
 ## Example usage
 
@@ -25,12 +27,14 @@ Suffixes may omit the trailing `==`.
 # Take multiple suffixes, fully utilize 2 cores, you will see 200% CPU usage
 ./sshkeygen -n 2 /maw /Maw +maw +Maw
 
-# Fully utilize all cores, ignore case when comparing the suffixes
+# Fully utilize all cores, search all valid case combinations of each suffix
 ./sshkeygen -n $(nproc) -i /maw +maw ymattw
 ```
 
-Once a match is found for a suffix, the program stops searching for that suffix
-and exits automatically once all suffixes have been found. To stop early, press
+Once a match is found for a suffix (or all valid case combinations of it when
+`-i` is used), the program saves the matching key pair in the current directory
+as `<timestamp>.key` and `<timestamp>.key.pub`, stops searching for that target,
+and exits automatically once all targets have been found. To stop early, press
 `Ctrl+C`.
 
 ### Limiting CPU usage
