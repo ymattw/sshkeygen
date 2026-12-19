@@ -45,9 +45,9 @@ func TestExpandSuffixIgnoreCase(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		got, ok := expandSuffix(tc.suffix, true)
+		got, ok := expandSuffix(tc.suffix, true, true)
 		if ok != tc.ok || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("expandSuffix(%q, true) = (%v, %v), want (%v, %v)",
+			t.Errorf("expandSuffix(%q, true, true) = (%v, %v), want (%v, %v)",
 				tc.suffix, got, ok, tc.want, tc.ok)
 		}
 	}
