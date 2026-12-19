@@ -1,9 +1,9 @@
 # sshkeygen
 
 Brute-force searching SSH key pairs (`ecdsa-sha2-nistp384` or post-quantum
-hybrid `ssh-mldsa44-ed25519`) whose public key ends with desired suffixes.
-Useful for creating vanity SSH keys with a recognizable name or handle embedded
-in the public key itself.
+hybrid `ssh-mldsa44-ed25519`) whose public key ends with desired suffixes. Uses
+Apple Metal GPU acceleration on macOS and batched CPU workers on other
+platforms.
 
 ## Usage
 
@@ -21,27 +21,29 @@ Options:
     `ssh-mldsa44-ed25519`)
 - `-i`: Ignore case; search all valid case combinations of each suffix (e.g.,
   `-i /mattw` is equivalent to `/{m,M}{a,A}{t,T}{t,T}w` for `p384`)
-- `-n numWorkers`: Number of workers to utilize (default 1)
+- `-n numWorkers`: Number of CPU workers (default: half of available CPU cores;
+  ignored on macOS Metal, which submits short ~6 ms GPU batches so desktop
+  rendering can preempt smoothly between dispatches)
 
 Note:
 
 - For `p384` (`ecdsa-sha2-nistp384`), each suffix must end with `A`, `Q`, `g`,
-  or `w` (case-insensitive with `-i`); the trailing `==` padding does not count
-  and should not be included in suffixes.
+  or `w` (case-insensitive with `-i`) and may be up to 62 characters long; the
+  trailing `==` padding does not count and should not be included in suffixes.
 - For `mldsa44` (`ssh-mldsa44-ed25519`), suffixes have no last-character
   constraint and may be up to 42 characters long.
 
 ## Example usage
 
 ```
-# Take multiple suffixes, fully utilize 2 cores, you will see 200% CPU usage
-./sshkeygen -n 2 /matt /Matt +matt +Matt
+# Take multiple suffixes (uses Metal automatically on macOS)
+./sshkeygen /mattw /Mattw +mattw +Mattw
 
-# Fully utilize all cores, search all valid case combinations of each suffix
-./sshkeygen -n $(nproc) -i /matt +matt ymattw
+# Search all valid case combinations (use -n to set CPU workers on non-macOS)
+./sshkeygen -i /mattw +mattw ymattw
 
 # Search post-quantum hybrid ssh-mldsa44-ed25519 keys (OpenSSH 10.6+)
-./sshkeygen -t mldsa44 -n 2 -i /matt
+./sshkeygen -t mldsa44 -i /matt
 ```
 
 Once a match is found for a suffix (or all valid case combinations of it when
@@ -50,41 +52,23 @@ as `<timestamp>.key` and `<timestamp>.key.pub`, stops searching for that target,
 and exits automatically once all targets have been found. To stop early, press
 `Ctrl+C`.
 
-### Limiting CPU usage
-
-On Linux, use `systemd-run` (cgroups v2) to cap CPU usage (e.g., `50%` for half
-a core, `200%` for 2 cores):
-
-```
-systemd-run --user --scope -p CPUQuota=50% ./sshkeygen -n 2 /matt
-```
-
-On macOS, use `taskpolicy -b` to run in background QoS (scheduled on efficiency
-cores on Apple Silicon to reduce system impact and heat):
-
-```
-taskpolicy -b ./sshkeygen -n 2 /matt
-```
-
 ### Performance
 
-On an Apple M4 Mac mini with 8 workers (`-n 8`, 2-minute sustained run each):
+| Platform                          | Key type  | Algorithm             | Throughput       |
+| :-------------------------------- | :-------- | :-------------------- | :--------------- |
+| Apple M4 Mac mini (10-core Metal) | `p384`    | `ecdsa-sha2-nistp384` | ~26.9M pairs/sec |
+| Apple M4 Mac mini (10-core Metal) | `mldsa44` | `ssh-mldsa44-ed25519` | ~6.6M pairs/sec  |
+| Linux x86_64 (2 vCPU EPYC-Genoa)  | `p384`    | `ecdsa-sha2-nistp384` | ~965K pairs/sec  |
+| Linux x86_64 (2 vCPU EPYC-Genoa)  | `mldsa44` | `ssh-mldsa44-ed25519` | ~133K pairs/sec  |
 
-| Key type  | Algorithm             | 2-min total | Throughput      |
-| :-------- | :-------------------- | :---------- | :-------------- |
-| `p384`    | `ecdsa-sha2-nistp384` | 8.6M pairs  | ~71K pairs/sec  |
-| `mldsa44` | `ssh-mldsa44-ed25519` | 58.6M pairs | ~488K pairs/sec |
+Sample runs on an Apple M4 Mac mini (actual time varies with luck):
 
-`mldsa44` is roughly 7x faster because the 32-byte Ed25519 public key sits at
-the end of the composite key blob, so each worker only iterates the Ed25519
-component and encodes the trailing bytes until a match is found (then rotates
-the ML-DSA-44 seed).
+- `./sshkeygen -t mldsa44 /git` (4 characters): 1.3s
+- `./sshkeygen -t mldsa44 /matt` (5 characters): 2m42s
+- `./sshkeygen /mattw` (6 characters, `p384`): 2m8s
+- `./sshkeygen -i /ymattw` (7 characters, case-insensitive `p384`): 5m10s to
+  find the first one
 
-So depending on your hardware -
-
-- Searching a 3-letter suffix such as `/me` only takes a few seconds.
-- Searching a 4-letter suffix such as `/git` takes a few minutes.
-- Longer suffix might take a from a few hours up to a whole night.
-
-As a real example, with 8 workers on Apple Mac Mini 4, it took a night to find
-this cool key pair ([public key](https://github.com/ymattw.keys)).
+As another real example on the same Mac mini, finding this case-sensitive
+7-character `p384` suffix `/ymattw` took only 26m32s
+([public key](https://github.com/ymattw.keys)).
