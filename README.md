@@ -52,6 +52,15 @@ as `<timestamp>.key` and `<timestamp>.key.pub`, stops searching for that target,
 and exits automatically once all targets have been found. To stop early, press
 `Ctrl+C`.
 
+### Limiting CPU usage
+
+On Linux (CPU mode), use `systemd-run` (cgroups v2) to cap CPU usage (e.g.,
+`50%` for half a core, `200%` for 2 cores):
+
+```
+systemd-run --user --scope -p CPUQuota=50% ./sshkeygen -n 2 /mattw
+```
+
 ### Performance
 
 | Platform                          | Key type  | Algorithm             | Throughput       |

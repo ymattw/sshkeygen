@@ -392,8 +392,8 @@ func runMetalP384(ctx *C.metal_ctx_t, devName string, gpuCores int, targets []ta
 	}
 	initWG.Wait()
 
-	log.Printf("Searching %d %s target(s) on Metal (%s, %d GPU cores, %dx%d/batch), case %ssensitive, private key will %s passphrase protected",
-		len(targets), ssh.KeyAlgoECDSA384, devName, gpuCores, numThreads, steps,
+	log.Printf("Searching %d %s target(s) on Metal (%s, %d GPU cores), case %ssensitive, private key will %s passphrase protected",
+		len(targets), ssh.KeyAlgoECDSA384, devName, gpuCores,
 		map[bool]string{true: "in", false: ""}[ignoreCase],
 		map[bool]string{true: "be", false: "NOT be"}[len(passphrase) > 0])
 

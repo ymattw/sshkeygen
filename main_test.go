@@ -52,3 +52,28 @@ func TestExpandSuffixIgnoreCase(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatCount(t *testing.T) {
+	tests := []struct {
+		n    float64
+		want string
+	}{
+		{0, "0"},
+		{500, "500"},
+		{999, "999"},
+		{999.6, "1.00 K"},
+		{1_000, "1.00 K"},
+		{965_000, "965.00 K"},
+		{999_995, "1.00 M"},
+		{26_900_000, "26.90 M"},
+		{222_580_000_000, "222.58 B"},
+		{1_234_567_890_000, "1.23 T"},
+		{1_500_000_000_000_000, "1.50 Q"},
+	}
+
+	for _, tc := range tests {
+		if got := formatCount(tc.n); got != tc.want {
+			t.Errorf("formatCount(%v) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}

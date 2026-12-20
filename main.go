@@ -129,11 +129,25 @@ func main() {
 	runSearch(kt, targets, maxSuffixLen, numWorkers, passphrase)
 }
 
-func formatRate(rate float64) string {
-	if rate >= 1_000_000 {
-		return fmt.Sprintf("%.1fM", rate/1_000_000)
+func formatCount(n float64) string {
+	units := []string{"", "K", "M", "B", "T", "Q"}
+	i := 0
+	for n >= 1000 && i < len(units)-1 {
+		n /= 1000
+		i++
 	}
-	return fmt.Sprintf("%.fK", rate/1_000)
+	if i == 0 {
+		if n < 999.5 {
+			return fmt.Sprintf("%.0f", n)
+		}
+		n /= 1000
+		i++
+	}
+	if n >= 999.995 && i < len(units)-1 {
+		n /= 1000
+		i++
+	}
+	return fmt.Sprintf("%.2f %s", n, units[i])
 }
 
 func startProgressReporter(counter, found *atomic.Int64, start time.Time) {
@@ -141,20 +155,16 @@ func startProgressReporter(counter, found *atomic.Int64, start time.Time) {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 
-		prevCount := int64(0)
-		prevTime := start
 		for range ticker.C {
 			now := time.Now()
 			count := counter.Load()
 			hits := found.Load()
 			avgRate := float64(count) / now.Sub(start).Seconds()
-			curRate := float64(count-prevCount) / now.Sub(prevTime).Seconds()
-			prevCount = count
-			prevTime = now
 			// Clear the current line and move cursor back to the start
-			fmt.Printf("\r\x1b[KSearched %.1fM key pairs in %s (%s/s cur, %s/s avg), hit %d",
-				float64(count)/1_000_000, now.Sub(start).Round(time.Second),
-				formatRate(curRate), formatRate(avgRate), hits)
+			fmt.Printf("\r\x1b[KSearched %s key pairs in %s (%s/s avg), hit %d",
+				formatCount(float64(count)),
+				now.Sub(start).Round(time.Second),
+				formatCount(avgRate), hits)
 		}
 	}()
 }
